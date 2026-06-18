@@ -9,6 +9,18 @@ they are canonical, pre-existing contracts. Pass them to
 > verified"). Re-verify with `cast code` against your own RPC before any mainnet deploy, and never
 > hardcode an address you haven't checked.
 
+## Deployed instances of SwapAndAddLiquidity
+
+| Network | Address | Deploy tx | Deployed |
+|---------|---------|-----------|----------|
+| Ethereum Sepolia (11155111) | `0xC221082569Df86EA937743e4d3b7226A541977Cf` | `0xb92238a8e193ab52ab5cbb56d4fb762d209f69bad27da281be555086094838c8` (block 11089089) | 2026-06-18 |
+
+Verified on-chain (2026-06-18): deploy tx status `1` (success), bytecode present at the address, and the
+zap's `poolManager()` / `permit2()` / `positionManager()` getters return the three Sepolia dependency
+addresses listed below. Full broadcast record:
+`broadcast/DeploySwapAndAddLiquidity.s.sol/11155111/run-latest.json`. Source not yet verified on
+Etherscan (deployed without `--verify`; see `forge verify-contract` to do it after the fact).
+
 ## Ethereum Sepolia (chain id 11155111)
 
 | Contract | Address (EIP-55 checksummed) |
