@@ -17,6 +17,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 
 import {IPositionManager} from "./interfaces/IPositionManager.sol";
 import {Actions} from "./libraries/Actions.sol";
+import {ActionConstants} from "./libraries/ActionConstants.sol";
 import {SafeCallback} from "./base/SafeCallback.sol";
 import {DeltaResolver} from "./base/DeltaResolver.sol";
 import {Permit2Forwarder} from "./base/Permit2Forwarder.sol";
@@ -123,8 +124,11 @@ contract SwapAndAddLiquidity is SafeCallback, DeltaResolver, Permit2Forwarder {
         // 1. Flash-borrow the sourced token (plus buffer) so this contract can fund the mint.
         if (neededSourced > 0) _take(sourced, address(this), neededSourced + ROUNDING_BUFFER);
 
-        // 2. Mint the position to the user. POSM pulls both tokens from this contract via Permit2.
-        tokenId = _mintToUser(key, p);
+        // 2. Mint the position to the user. POSM pulls the ERC-20 side via Permit2 and settles the native
+        //    side (always currency0) from its own balance, so we forward that ETH (plus buffer) and reclaim
+        //    the unused remainder via a SWEEP appended inside the mint call.
+        uint256 nativeToForward = (key.currency0.isAddressZero() && amount0 > 0) ? amount0 + ROUNDING_BUFFER : 0;
+        tokenId = _mintToUser(key, p, nativeToForward);
 
         if (neededSourced > 0) {
             // 3. Return any unused buffer of the sourced token so zero dust remains in it.
@@ -148,22 +152,33 @@ contract SwapAndAddLiquidity is SafeCallback, DeltaResolver, Permit2Forwarder {
 
     /// @notice Mints the position to the user through POSM, settling the mint debt from this contract
     /// @dev `owner` is the user's literal address so the NFT goes to them, not this contract (the locker).
-    function _mintToUser(PoolKey memory key, AddParams memory p) internal returns (uint256 tokenId) {
+    ///      `nativeToForward` is the ETH sent with the mint to settle the native side; 0 for non-native pools.
+    function _mintToUser(PoolKey memory key, AddParams memory p, uint256 nativeToForward)
+        internal
+        returns (uint256 tokenId)
+    {
         _ensurePosmApproval(key.currency0);
         _ensurePosmApproval(key.currency1);
 
         tokenId = positionManager.nextTokenId();
 
-        bytes memory actions = abi.encodePacked(uint8(Actions.MINT_POSITION), uint8(Actions.SETTLE_PAIR));
-        bytes[] memory params = new bytes[](2);
+        // When we forward native ETH for the mint we over-send by the buffer, so append a SWEEP that returns
+        // POSM's unused native back to this contract (MSG_SENDER maps to the locker, i.e. this contract).
+        bool sweepNative = nativeToForward > 0;
+
+        bytes memory actions = sweepNative
+            ? abi.encodePacked(uint8(Actions.MINT_POSITION), uint8(Actions.SETTLE_PAIR), uint8(Actions.SWEEP))
+            : abi.encodePacked(uint8(Actions.MINT_POSITION), uint8(Actions.SETTLE_PAIR));
+        bytes[] memory params = new bytes[](sweepNative ? 3 : 2);
         // amount maxes are unbounded: the price cannot move between the slot0 read and this mint (no
         // intervening swap), so the pulled amounts are deterministic. Slippage is enforced on the swap leg.
         params[0] = abi.encode(
             key, p.tickLower, p.tickUpper, p.liquidity, type(uint128).max, type(uint128).max, p.recipient, bytes("")
         );
         params[1] = abi.encode(key.currency0, key.currency1);
+        if (sweepNative) params[2] = abi.encode(key.currency0, ActionConstants.MSG_SENDER);
 
-        positionManager.modifyLiquiditiesWithoutUnlock(actions, params);
+        positionManager.modifyLiquiditiesWithoutUnlock{value: nativeToForward}(actions, params);
     }
 
     /// @notice Exact-output swap on the target pool to source exactly `amountOut` of the missing token

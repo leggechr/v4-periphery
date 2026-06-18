@@ -6,8 +6,9 @@
 
 ## ▶ How to resume (read this first)
 1. **Where things stand:** see the **"Current state (resume here)"** section lower down, and the
-   phase checklist. Branch `swap-and-add-v4` (committed, local only). Phases 0–4 done; **next is Phase 5 (native ETH)**.
-2. **Sanity-check it still works:** `forge test --match-contract SwapAndAddLiquidityTest -vv` (expect 7 passing).
+   phase checklist. Branch `swap-and-add-v4` (committed, local only). **Phases 0–5 done** — the agreed MVP
+   scope (Add + native ETH) is complete.
+2. **Sanity-check it still works:** `forge test --match-contract SwapAndAddLiquidityTest -vv` (expect 14 passing).
 3. **Context:** builder is new to Solidity — work in small, testable steps and explain as you go.
    Read the Phase 5 design note (in the checklist) before writing code, and propose the breakdown first.
 4. **Don't commit or push** unless asked.
@@ -62,7 +63,8 @@ Do NOT extend BaseActionsRouter (generic dispatch is overkill) or UniversalRoute
 - [x] **Phase 0 — Scaffold + harness.** Contract + no-op callback; pull input; `unlock` round-trips. Test inherits `PosmTestSetup`. ✅ `src/SwapAndAddLiquidity.sol` + `test/SwapAndAddLiquidity.t.sol`, 3 tests pass.
 - [x] **Phases 1–3 — Mint-first Add (ERC-20).** ✅ Built as one coherent orchestration in `_unlockCallback` (splitting them in isolation would need throwaway entry points). take B (+1-wei buffer) → mint to user → settle surplus B → exact-out swap repay → settle input → sweep. Verified end-to-end by the 3 core-property tests (brief §10), both swap directions. Zero B-dust (surplus settled back, not swept).
 - [x] **Phase 4 — Edge cases + safety.** ✅ one-sided above-range (no swap), one-sided below-range (full swap, a=0 path), `amountInMax` slippage revert. 7 tests total, all green.
-- [ ] **Phase 5 — Native ETH.** native pools (`currency0 == address(0)`) + ETH input. **Design note:** the subtlety is POSM settles the native side via `settle{value:}` from its own balance, so we must forward native as `msg.value` into `modifyLiquiditiesWithoutUnlock`. We don't know POSM's rounded-up amount precisely pre-mint, and any *excess* forwarded ETH would get stuck in POSM — so the plan is to forward `needed + buffer` and append a `SWEEP(native, address(this))` action so POSM returns the unused native to us. Two sub-cases to handle: native-as-input vs native-as-sourced. Has its own test matrix. Deferred to a focused turn to avoid a rushed stuck-ETH bug.
+- [x] **Phase 5 — Native ETH.** ✅ native pools (`currency0 == address(0)`), both directions. **Implemented:** the only contract change was in `_mintToUser` — when `key.currency0` is native and `amount0 > 0`, forward `amount0 + ROUNDING_BUFFER` as `msg.value` into `modifyLiquiditiesWithoutUnlock{value:}` and append `SWEEP(native, MSG_SENDER)` so POSM returns the unused native to this contract (MSG_SENDER → locker). Everything downstream (`_take`/`_settle`/`balanceOfSelf`/`transfer`/swap/input-sweep) was already native-aware via `CurrencyLibrary`/`DeltaResolver`, so both sub-cases (native-as-input, native-as-sourced) flow through the unchanged step 3–6 logic. Verified by 6 native tests (2 core-property directions, 2 one-sided, slippage, eth-mismatch), each asserting **`zap.balance == 0 && posm.balance == 0`** (no stuck ETH). 14 tests total, all green.
+  - **Key verified facts:** `modifyLiquiditiesWithoutUnlock` is `payable` (POSM:182). POSM settles native via `settle{value:}` from its own balance (`DeltaResolver._settle`:42-43), not Permit2. `SWEEP` constant = `0x14`; decodes `abi.encode(Currency, address)` (`decodeCurrencyAndAddress`); `_sweep` sends POSM's whole native balance to `_mapRecipient(to)` (POSM:499-502). `MSG_SENDER (address(1))` maps to the locker = this contract (`BaseActionsRouter._mapRecipient`:61-69). `amountInMax` bounds only the swap leg's native spend (mint's native is POSM's delta, not ours).
 
 ## Test infra (already in repo)
 New test inherits `test/shared/PosmTestSetup.sol` (deploys PoolManager + POSM + Permit2, seeds balances).
@@ -89,10 +91,10 @@ Toolchain verified: forge 1.3.5, repo builds.
 ## Progress log
 - 2026-06-18: Plan agreed (Add + native ETH). Branch `swap-and-add-v4` created. Tasks #1–#6.
 - 2026-06-18: Phase 0 done (scaffold + harness, 3 tests). Then Phases 1–4 done: full mint-first ERC-20 Add flow in `src/SwapAndAddLiquidity.sol`, verified by `test/SwapAndAddLiquidity.t.sol` — **7 tests, all green**. Production build clean. Only Phase 5 (native ETH) remains for the agreed MVP scope.
+- 2026-06-18: Phase 5 (native ETH) done. 5a native-pool test infra → 5b `_mintToUser` forwards native + `SWEEP` → 5c/5d core properties both directions → 5e edge cases (one-sided ×2, slippage, eth-mismatch). **14 tests, all green**, build clean. The agreed MVP scope (Add + native ETH) is complete.
 
 ## Current state (resume here)
-- **Contract:** `src/SwapAndAddLiquidity.sol` — `add(AddParams)` fully implements mint-first ERC-20 Add. Native input is partially wired in `_pullInput` but the native *mint settle* (forwarding `msg.value` into POSM) is NOT done — see Phase 5 design note above.
-- **Tests:** `test/SwapAndAddLiquidity.t.sol` — 7 passing (core properties ×2 directions, two one-sided cases, slippage revert, deadline revert, unexpected-ETH revert).
+- **Contract:** `src/SwapAndAddLiquidity.sol` — `add(AddParams)` fully implements mint-first Add for **both ERC-20 and native ETH**, both swap directions. Native mint settle is handled in `_mintToUser` (forward `amount0 + ROUNDING_BUFFER` as `msg.value` + `SWEEP(native, MSG_SENDER)`).
+- **Tests:** `test/SwapAndAddLiquidity.t.sol` — **14 passing**: ERC-20 core props ×2, native core props ×2 (sourced + input), ERC-20 one-sided ×2, native one-sided ×2, ERC-20 slippage, native slippage, deadline revert, ERC-20 unexpected-ETH revert, native eth-mismatch revert, native-pool setup sanity. Every native test asserts `zap.balance == 0 && posm.balance == 0`.
 - **Run:** `forge test --match-contract SwapAndAddLiquidityTest -vv`
-- **Next:** Phase 5 native ETH. Not started. No deploy script yet (out of MVP scope but easy to add after).
-- **Committed** on branch `swap-and-add-v4` (local only, not pushed).
+- **Next:** Agreed MVP scope (Add + native ETH) is **complete**. No deploy script yet (out of MVP scope, easy to add). Out-of-scope/deferred: Rebalance (brief §3), custom off-chain routing (brief S1).
