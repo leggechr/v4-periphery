@@ -18,8 +18,12 @@ they are canonical, pre-existing contracts. Pass them to
 Verified on-chain (2026-06-18): deploy tx status `1` (success), bytecode present at the address, and the
 zap's `poolManager()` / `permit2()` / `positionManager()` getters return the three Sepolia dependency
 addresses listed below. Full broadcast record:
-`broadcast/DeploySwapAndAddLiquidity.s.sol/11155111/run-latest.json`. Source not yet verified on
-Etherscan (deployed without `--verify`; see `forge verify-contract` to do it after the fact).
+`broadcast/DeploySwapAndAddLiquidity.s.sol/11155111/run-latest.json`.
+
+Source verified on Sepolia Etherscan:
+https://sepolia.etherscan.io/address/0xC221082569Df86EA937743e4d3b7226A541977Cf#code
+Verified with `forge verify-contract --guess-constructor-args --rpc-url <sepolia> --compilation-profile default`
+(the `default` profile matches the deploy: `via_ir=true`, `optimizer_runs=44444444`).
 
 ## Ethereum Sepolia (chain id 11155111)
 
