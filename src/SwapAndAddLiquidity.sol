@@ -212,9 +212,12 @@ contract SwapAndAddLiquidity is SafeCallback, DeltaResolver, Permit2Forwarder {
         if (currency.isAddressZero()) return;
         address token = Currency.unwrap(currency);
         if (_posmApproved[token]) return;
+        // Mark approved before the external approve calls (checks-effects-interactions). The flag is an
+        // idempotent cache; setting it first means a reentrant token's approve() cannot re-enter this with
+        // the flag unset, and if either call reverts the whole tx reverts so the flag never persists.
+        _posmApproved[token] = true;
         IERC20(token).forceApprove(address(permit2), type(uint256).max);
         permit2.approve(token, address(positionManager), type(uint160).max, type(uint48).max);
-        _posmApproved[token] = true;
     }
 
     /// @notice Implementation of DeltaResolver._pay: pays tokens owed to the PoolManager
